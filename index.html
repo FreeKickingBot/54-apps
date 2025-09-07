@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Firebase App</title>
+    <!-- Tailwind CSS for modern styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f3f4f6;
+            color: #333;
+        }
+        .container {
+            max-width: 600px;
+        }
+        .message-box {
+            position: fixed;
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            padding: 1rem 2rem;
+            border-radius: 0.5rem;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+            z-index: 1000;
+            display: none;
+            opacity: 0;
+            transition: opacity 0.3s ease-in-out;
+        }
+    </style>
+</head>
+<body class="p-6">
+
+    <div class="container mx-auto bg-white p-8 rounded-xl shadow-lg border border-gray-200">
+        <h1 class="text-3xl font-bold mb-6 text-center text-gray-800">My Firebase App</h1>
+        <p class="text-center text-gray-500 mb-6">A simple demo with Auth and Firestore.</p>
+
+        <!-- Message Box -->
+        <div id="message-box" class="message-box bg-green-500 text-white"></div>
+        
+        <!-- Auth UI -->
+        <div id="auth-ui" class="mb-6 text-center">
+            <div id="signed-out-view">
+                <p class="text-gray-600 mb-4">You are not signed in. Sign in to start using the app.</p>
+                <button id="sign-in-button" class="bg-indigo-600 text-white font-semibold py-2 px-6 rounded-lg shadow-md hover:bg-indigo-700 transition duration-300">
+                    Sign In Anonymously
+                </button>
+            </div>
+            <div id="signed-in-view" class="hidden">
+                <p class="text-green-600 font-medium mb-2">You are signed in!</p>
+                <p id="user-id-display" class="text-sm text-gray-500 break-all mb-4"></p>
+                <button id="sign-out-button" class="bg-red-500 text-white font-semibold py-2 px-6 rounded-lg shadow-md hover:bg-red-600 transition duration-300">
+                    Sign Out
+                </button>
+            </div>
+        </div>
+
+        <!-- App UI -->
+        <div id="app-ui" class="hidden">
+            <h2 class="text-2xl font-semibold mb-4 text-gray-700">Add Data</h2>
+            <div class="mb-4">
+                <input id="data-input" type="text" placeholder="Enter some text here..." class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">
+            </div>
+            <button id="save-data-button" class="bg-blue-600 text-white font-semibold py-2 px-6 rounded-lg shadow-md w-full hover:bg-blue-700 transition duration-300">
+                Save Data to Firestore
+            </button>
+
+            <h2 class="text-2xl font-semibold mt-8 mb-4 text-gray-700">Your Saved Data</h2>
+            <ul id="data-list" class="space-y-4">
+                <li class="p-4 bg-gray-100 rounded-lg text-gray-500 text-center">Loading data...</li>
+            </ul>
+        </div>
+    </div>
+
+    <!-- Firebase SDKs -->
+    <script type="module">
+        // Firebase Core and other services
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, onSnapshot, collection, query, addDoc, serverTimestamp, orderBy } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Set Firebase debug log level
+        setLogLevel('debug');
+
+        // Global variables for Firebase config and app ID
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        // UI elements
+        const authUI = document.getElementById('auth-ui');
+        const appUI = document.getElementById('app-ui');
+        const signedInView = document.getElementById('signed-in-view');
+        const signedOutView = document.getElementById('signed-out-view');
+        const signInButton = document.getElementById('sign-in-button');
+        const signOutButton = document.getElementById('sign-out-button');
+        const dataInput = document.getElementById('data-input');
+        const saveDataButton = document.getElementById('save-data-button');
+        const dataList = document.getElementById('data-list');
+        const userIdDisplay = document.getElementById('user-id-display');
+        const messageBox = document.getElementById('message-box');
+
+        // Firebase Initialization
+        let app, auth, db;
+        try {
+            app = initializeApp(firebaseConfig);
+            auth = getAuth(app);
+            db = getFirestore(app);
+        } catch (error) {
+            showMessage('Error initializing Firebase. Please check your config.', 'red');
+            console.error('Firebase initialization error:', error);
+        }
+
+        /**
+         * Shows a temporary message in a styled box.
+         * @param {string} message The message to display.
+         * @param {string} color The color of the box (e.g., 'green', 'red').
+         */
+        function showMessage(message, color) {
+            messageBox.textContent = message;
+            messageBox.className = `message-box bg-${color}-500 text-white`;
+            messageBox.style.display = 'block';
+            setTimeout(() => {
+                messageBox.style.opacity = 1;
+            }, 10);
+            setTimeout(() => {
+                messageBox.style.opacity = 0;
+                setTimeout(() => {
+                    messageBox.style.display = 'none';
+                }, 300);
+            }, 3000);
+        }
+
+        // Authentication State Listener
+        onAuthStateChanged(auth, async (user) => {
+            if (user) {
+                // User is signed in
+                signedOutView.classList.add('hidden');
+                signedInView.classList.remove('hidden');
+                appUI.classList.remove('hidden');
+                
+                // Display the user ID as per the rules
+                userIdDisplay.textContent = `User ID: ${user.uid}`;
+                
+                // Set up the real-time data listener for this specific user
+                setupRealtimeListener(user.uid);
+            } else {
+                // User is signed out
+                signedOutView.classList.remove('hidden');
+                signedInView.classList.add('hidden');
+                appUI.classList.add('hidden');
+                dataList.innerHTML = `<li class="p-4 bg-gray-100 rounded-lg text-gray-500 text-center">Sign in to see your data.</li>`;
+                
+                // Sign in with custom token if available, otherwise anonymously
+                if (initialAuthToken) {
+                    try {
+                        await signInWithCustomToken(auth, initialAuthToken);
+                        console.log("Signed in with custom token.");
+                    } catch (error) {
+                        console.error("Custom token sign-in failed:", error);
+                        showMessage('Custom token sign-in failed. Check the console for details.', 'red');
+                    }
+                } else {
+                    try {
+                        await signInAnonymously(auth);
+                        console.log("Signed in anonymously.");
+                    } catch (error) {
+                        console.error("Anonymous sign-in failed:", error);
+                        showMessage('Anonymous sign-in failed. Check the console for details.', 'red');
+                    }
+                }
+            }
+        });
+
+        // Event Listeners for UI
+        signInButton.addEventListener('click', async () => {
+            try {
+                await signInAnonymously(auth);
+                showMessage('Successfully signed in!', 'green');
+            } catch (error) {
+                console.error("Sign-in error:", error);
+                showMessage('Failed to sign in. See console for error.', 'red');
+            }
+        });
+
+        signOutButton.addEventListener('click', async () => {
+            try {
+                await signOut(auth);
+                showMessage('Signed out successfully!', 'green');
+            } catch (error) {
+                console.error("Sign-out error:", error);
+                showMessage('Failed to sign out. See console for error.', 'red');
+            }
+        });
+
+        saveDataButton.addEventListener('click', async () => {
+            const data = dataInput.value.trim();
+            if (data.length === 0) {
+                showMessage('Please enter some text before saving.', 'yellow');
+                return;
+            }
+            const userId = auth.currentUser?.uid;
+            if (!userId) {
+                showMessage('User not signed in.', 'red');
+                return;
+            }
+            try {
+                // Use the correct path based on security rules
+                const userDocRef = collection(db, `artifacts/${appId}/users/${userId}/user_data`);
+                await addDoc(userDocRef, {
+                    content: data,
+                    timestamp: serverTimestamp()
+                });
+                showMessage('Data saved successfully!', 'green');
+                dataInput.value = ''; // Clear the input field
+            } catch (e) {
+                console.error("Error adding document: ", e);
+                showMessage('Error saving data. Check console.', 'red');
+            }
+        });
+
+        /**
+         * Sets up a real-time listener for the user's data.
+         * @param {string} userId The current user's ID.
+         */
+        function setupRealtimeListener(userId) {
+            // Use the correct path based on security rules
+            const userDocRef = collection(db, `artifacts/${appId}/users/${userId}/user_data`);
+            const q = query(userDocRef, orderBy("timestamp"));
+
+            onSnapshot(q, (querySnapshot) => {
+                const items = [];
+                querySnapshot.forEach((doc) => {
+                    const data = doc.data();
+                    const content = data.content;
+                    const timestamp = data.timestamp ? new Date(data.timestamp.seconds * 1000).toLocaleString() : 'Just now';
+                    items.push({ id: doc.id, content, timestamp });
+                });
+
+                // Clear previous list and render new items
+                dataList.innerHTML = '';
+                if (items.length > 0) {
+                    items.forEach(item => {
+                        const li = document.createElement('li');
+                        li.className = 'p-4 bg-gray-100 rounded-lg shadow-sm flex justify-between items-center';
+                        li.innerHTML = `
+                            <span class="font-medium text-gray-700">${item.content}</span>
+                            <span class="text-xs text-gray-400 ml-4">${item.timestamp}</span>
+                        `;
+                        dataList.appendChild(li);
+                    });
+                } else {
+                    dataList.innerHTML = `<li class="p-4 bg-gray-100 rounded-lg text-gray-500 text-center">No data saved yet.</li>`;
+                }
+            }, (error) => {
+                console.error("Error getting documents: ", error);
+                showMessage('Error loading data. See console for error.', 'red');
+            });
+        }
+    </script>
+</body>
+</html>
+
+Initial commit
